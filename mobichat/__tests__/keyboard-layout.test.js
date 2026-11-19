@@ -110,6 +110,25 @@ scenario("resolveLayout remeasures after hold ends", () => {
   assert.strictEqual(after.appHeight, LANDSCAPE.innerHeight);
 });
 
+scenario("trim after keyboard forces a fresh idle measure", () => {
+  const held = resolveLayout({
+    width: PORTRAIT.width,
+    appHeight: PORTRAIT.innerHeight,
+    hold: false,
+    previous: null,
+  });
+  // Simulate post-keyboard settle at a slightly different height.
+  const trimmed = resolveLayout({
+    width: PORTRAIT.width,
+    appHeight: PORTRAIT.innerHeight - 24,
+    hold: false,
+    previous: null,
+  });
+  assert.strictEqual(trimmed.held, false);
+  assert.strictEqual(trimmed.appHeight, PORTRAIT.innerHeight - 24);
+  assert.notStrictEqual(trimmed.appHeight, held.appHeight);
+});
+
 scenario("detectClientMode: coarse pointer is mobile shell", () => {
   const mode = detectClientMode(
     fakeMatchMedia({

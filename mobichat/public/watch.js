@@ -6,10 +6,13 @@
   // Keyboard UX (touch only): do NOT shrink/reflow the app. Safari often
   // reduces window.innerHeight when the soft keyboard opens; we keep the last
   // idle layout sizes and only unlock page scroll so the composer can stay in
-  // view. On blur/close, lock scroll again and remeasure.
+  // view. On blur/close, lock scroll again and remeasure once the keyboard
+  // has fully settled (Safari often restores a scroll offset mid-animation).
   var composerFocused = false;
   var keyboardScroll = false;
+  var keyboardWasOpen = false;
   var idleLayout = null;
+  var trimTimers = [];
   var chatFocusArmed = false;
   var chatUserActivated = false;
   var clientMode = { mobileShell: false, touchPrimary: false };
@@ -59,27 +62,81 @@
     root.style.setProperty("--stage-height", layout.stage + "px");
   }
 
+  function clearTrimTimers() {
+    while (trimTimers.length) {
+      clearTimeout(trimTimers.pop());
+    }
+  }
+
+  function readViewport() {
+    var viewportApi = api();
+    var measuredWidth = window.innerWidth;
+    var measuredHeight = window.innerHeight;
+    var baseline = idleLayout ? idleLayout.appHeight : measuredHeight;
+    var next = viewportApi
+      ? viewportApi.computeViewportFit(
+          measuredHeight,
+          window.visualViewport,
+          baseline,
+        )
+      : {
+          appHeight: measuredHeight,
+          keyboard: false,
+        };
+    return {
+      width: measuredWidth,
+      height: measuredHeight,
+      keyboard: !!next.keyboard,
+      viewportApi: viewportApi,
+    };
+  }
+
+  // After the keyboard closes, Safari often leaves a scrolled layout viewport
+  // (black gap). Force scroll to top and remeasure to the settled size.
+  function trimAfterKeyboard() {
+    if (composerFocused) return;
+    var view = readViewport();
+    if (view.keyboard) return;
+
+    keyboardScroll = false;
+    document.body.classList.remove("keyboard-open");
+    window.scrollTo(0, 0);
+
+    if (!view.viewportApi) return;
+    var layout = view.viewportApi.resolveLayout({
+      width: view.width,
+      appHeight: view.height,
+      hold: false,
+      previous: null,
+    });
+    idleLayout = layout;
+    applyLayout(layout);
+    window.scrollTo(0, 0);
+  }
+
+  function scheduleTrimAfterKeyboard() {
+    clearTrimTimers();
+    trimAfterKeyboard();
+    // iOS finishes keyboard + scroll restoration after blur; retry a few times.
+    [50, 150, 350].forEach(function (ms) {
+      trimTimers.push(setTimeout(trimAfterKeyboard, ms));
+    });
+  }
+
   function fit() {
     var viewportApi = api();
     if (!viewportApi) return;
     refreshClientMode();
 
-    var measuredWidth = window.innerWidth;
-    var measuredHeight = window.innerHeight;
-    var baseline = idleLayout ? idleLayout.appHeight : measuredHeight;
-    var next = viewportApi.computeViewportFit(
-      measuredHeight,
-      window.visualViewport,
-      baseline,
-    );
+    var view = readViewport();
 
     // Hold sizes whenever the composer is focused or the keyboard is open.
     // Do not remeasure down to Safari's shrunk innerHeight.
     var hold =
-      usesMobileShell() && (composerFocused || next.keyboard);
+      usesMobileShell() && (composerFocused || view.keyboard);
     var layout = viewportApi.resolveLayout({
-      width: measuredWidth,
-      appHeight: measuredHeight,
+      width: view.width,
+      appHeight: view.height,
       hold: hold,
       previous: idleLayout,
     });
@@ -94,6 +151,12 @@
       document.body.classList.toggle("keyboard-open", keyboardScroll);
       if (!keyboardScroll) window.scrollTo(0, 0);
     }
+
+    // Keyboard just closed (blur or VV resize): trim leftover scroll gap.
+    if (keyboardWasOpen && !view.keyboard && !composerFocused) {
+      scheduleTrimAfterKeyboard();
+    }
+    keyboardWasOpen = view.keyboard;
   }
 
   function armChatFocus(doc) {
@@ -119,6 +182,7 @@
         if (!usesMobileShell()) return;
         if (!chatUserActivated) return;
         if (!isComposerTarget(event.target)) return;
+        clearTrimTimers();
         composerFocused = true;
         fit();
       },
@@ -132,10 +196,12 @@
             if (!isComposerTarget(doc.activeElement)) {
               composerFocused = false;
               fit();
+              scheduleTrimAfterKeyboard();
             }
           } catch (err) {
             composerFocused = false;
             fit();
+            scheduleTrimAfterKeyboard();
           }
         }, 60);
       },

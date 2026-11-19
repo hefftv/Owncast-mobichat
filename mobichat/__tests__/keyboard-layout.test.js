@@ -1,15 +1,28 @@
 /**
- * Keyboard open must leave a scrollable chat pane in portrait and landscape.
- * The composer lives inside the chat iframe; we only size the outer pane.
+ * 0.1.5a Twitch-like keyboard contract:
+ * - Idle: stage is 16:9-capped; chat fills the rest.
+ * - Composing: stage stays at locked pre-keyboard height (may scroll off-top);
+ *   chat pane is at least the visual viewport / min height so the composer can sit
+ *   on the visual-viewport bottom edge.
  */
 const assert = require("assert");
 const {
   KEYBOARD_THRESHOLD,
   MIN_CHAT_WITH_KEYBOARD,
+  detectClientMode,
   computeViewportFit,
   stageHeight,
   chatPaneHeight,
+  documentHeight,
 } = require("../public/viewport-fit.js");
+
+function fakeMatchMedia(map) {
+  return {
+    matchMedia(query) {
+      return { matches: !!map[query] };
+    },
+  };
+}
 
 function scenario(name, run) {
   try {
@@ -22,21 +35,6 @@ function scenario(name, run) {
   }
 }
 
-function assertChatScrollable(label, opts) {
-  const chat = chatPaneHeight(opts);
-  const stage = stageHeight(opts);
-  assert.ok(
-    chat >= MIN_CHAT_WITH_KEYBOARD,
-    `${label}: chat pane ${chat.toFixed(1)}px < min ${MIN_CHAT_WITH_KEYBOARD}px (stage ${stage.toFixed(1)}px, app ${opts.appHeight}px)`
-  );
-  assert.ok(stage >= 0, `${label}: stage height must be non-negative`);
-  assert.ok(
-    stage + chat <= opts.appHeight + 0.01,
-    `${label}: stage+chat must fit app height`
-  );
-}
-
-// iPhone-class CSS pixels
 const PORTRAIT = { width: 390, innerHeight: 844 };
 const LANDSCAPE = { width: 844, innerHeight: 390 };
 
@@ -46,69 +44,19 @@ scenario("detects keyboard from visualViewport shrink", () => {
     offsetTop: 0,
   });
   assert.strictEqual(closed.keyboard, false);
+  assert.strictEqual(closed.appHeight, PORTRAIT.innerHeight);
 
   const open = computeViewportFit(PORTRAIT.innerHeight, {
     height: PORTRAIT.innerHeight - KEYBOARD_THRESHOLD - 20,
     offsetTop: 0,
   });
   assert.strictEqual(open.keyboard, true);
-  assert.strictEqual(open.appHeight, PORTRAIT.innerHeight - KEYBOARD_THRESHOLD - 20);
-});
-
-scenario("portrait + keyboard keeps a scrollable chat pane", () => {
-  // Typical software keyboard leaves ~500–560px of visual viewport.
-  const fit = computeViewportFit(PORTRAIT.innerHeight, {
-    height: 520,
-    offsetTop: 0,
-  });
-  assert.strictEqual(fit.keyboard, true);
-  assertChatScrollable("portrait keyboard", {
-    width: PORTRAIT.width,
-    appHeight: fit.appHeight,
-    keyboard: true,
-  });
-});
-
-scenario("landscape + keyboard keeps a scrollable chat pane", () => {
-  // Landscape is the tight case: short visual viewport + wide stage temptation.
-  const fit = computeViewportFit(LANDSCAPE.innerHeight, {
-    height: 220,
-    offsetTop: 0,
-  });
-  assert.strictEqual(fit.keyboard, true);
-  assertChatScrollable("landscape keyboard", {
-    width: LANDSCAPE.width,
-    appHeight: fit.appHeight,
-    keyboard: true,
-  });
-});
-
-scenario("landscape + large keyboard still prefers chat over stage", () => {
-  // Aggressive keyboard / browser chrome leaving only ~180px.
-  const fit = computeViewportFit(LANDSCAPE.innerHeight, {
-    height: 180,
-    offsetTop: 0,
-  });
-  assert.strictEqual(fit.keyboard, true);
-  const stage = stageHeight({
-    width: LANDSCAPE.width,
-    appHeight: fit.appHeight,
-    keyboard: true,
-  });
-  const chat = chatPaneHeight({
-    width: LANDSCAPE.width,
-    appHeight: fit.appHeight,
-    keyboard: true,
-  });
-  assert.ok(
-    chat >= stage,
-    `landscape tight: chat (${chat}) should get at least as much as stage (${stage})`
+  // Layout height stays on the layout viewport; vv is for pin/scroll.
+  assert.strictEqual(open.appHeight, PORTRAIT.innerHeight);
+  assert.strictEqual(
+    open.visualHeight,
+    PORTRAIT.innerHeight - KEYBOARD_THRESHOLD - 20,
   );
-  assertChatScrollable("landscape large keyboard", {
-    width: LANDSCAPE.width,
-    appHeight: fit.appHeight,
-    keyboard: true,
-  });
 });
 
 scenario("without keyboard, portrait stage stays near 16:9 cap", () => {
@@ -116,19 +64,112 @@ scenario("without keyboard, portrait stage stays near 16:9 cap", () => {
     height: PORTRAIT.innerHeight,
     offsetTop: 0,
   });
-  assert.strictEqual(fit.keyboard, false);
   const stage = stageHeight({
     width: PORTRAIT.width,
     appHeight: fit.appHeight,
-    keyboard: false,
+    composing: false,
   });
   const expected = Math.min((PORTRAIT.width * 9) / 16, PORTRAIT.innerHeight * 0.52);
   assert.ok(Math.abs(stage - expected) < 0.01);
-  assert.ok(chatPaneHeight({
+  assert.ok(
+    chatPaneHeight({
+      width: PORTRAIT.width,
+      appHeight: fit.appHeight,
+      composing: false,
+    }) > MIN_CHAT_WITH_KEYBOARD,
+  );
+});
+
+scenario("portrait composing keeps locked stage and usable chat", () => {
+  const idleStage = stageHeight({
     width: PORTRAIT.width,
-    appHeight: fit.appHeight,
-    keyboard: false,
-  }) > MIN_CHAT_WITH_KEYBOARD);
+    appHeight: PORTRAIT.innerHeight,
+    composing: false,
+  });
+  const visualHeight = 520;
+  const opts = {
+    width: PORTRAIT.width,
+    appHeight: PORTRAIT.innerHeight,
+    visualHeight,
+    composing: true,
+    lockedStage: idleStage,
+  };
+  const stage = stageHeight(opts);
+  const chat = chatPaneHeight(opts);
+  assert.strictEqual(stage, idleStage, "stage must not shrink while composing");
+  assert.ok(
+    chat >= MIN_CHAT_WITH_KEYBOARD,
+    `chat ${chat} < min ${MIN_CHAT_WITH_KEYBOARD}`,
+  );
+  assert.ok(chat >= visualHeight, "chat pane should cover the visual viewport");
+  assert.ok(
+    documentHeight(opts) > visualHeight,
+    "document must exceed the visual viewport so the stream can scroll off-top",
+  );
+});
+
+scenario("landscape composing keeps locked stage (Twitch off-top)", () => {
+  const idleStage = stageHeight({
+    width: LANDSCAPE.width,
+    appHeight: LANDSCAPE.innerHeight,
+    composing: false,
+  });
+  const visualHeight = 180;
+  const opts = {
+    width: LANDSCAPE.width,
+    appHeight: LANDSCAPE.innerHeight,
+    visualHeight,
+    composing: true,
+    lockedStage: idleStage,
+  };
+  assert.strictEqual(stageHeight(opts), idleStage);
+  const chat = chatPaneHeight(opts);
+  assert.ok(chat >= MIN_CHAT_WITH_KEYBOARD);
+  assert.ok(chat >= visualHeight);
+  assert.ok(
+    documentHeight(opts) > visualHeight,
+    "document must exceed the visual viewport so the stream can scroll off-top",
+  );
+});
+
+scenario("detectClientMode: coarse pointer is mobile shell", () => {
+  const mode = detectClientMode(
+    fakeMatchMedia({
+      "(pointer: coarse)": true,
+      "(hover: none)": true,
+      "(max-width: 768px)": true,
+    }),
+  );
+  assert.strictEqual(mode.mobileShell, true);
+  assert.strictEqual(mode.touchPrimary, true);
+});
+
+scenario("detectClientMode: fine pointer + hover is desktop shell", () => {
+  const mode = detectClientMode(
+    fakeMatchMedia({
+      "(pointer: coarse)": false,
+      "(hover: none)": false,
+      "(max-width: 768px)": true,
+    }),
+  );
+  assert.strictEqual(mode.mobileShell, false);
+  assert.strictEqual(mode.narrow, true);
+});
+
+scenario("width lock leaves stage math unchanged when width is fixed", () => {
+  const lockedWidth = PORTRAIT.width;
+  const a = stageHeight({
+    width: lockedWidth,
+    appHeight: PORTRAIT.innerHeight,
+    composing: false,
+  });
+  const b = stageHeight({
+    width: lockedWidth,
+    appHeight: PORTRAIT.innerHeight,
+    composing: true,
+    lockedStage: a,
+  });
+  assert.strictEqual(a, b);
 });
 
 if (!process.exitCode) {

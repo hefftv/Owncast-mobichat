@@ -49,27 +49,6 @@
     return false;
   }
 
-  function setStreamPaused(paused) {
-    try {
-      var doc = videoFrame && videoFrame.contentDocument;
-      if (!doc) return;
-      var video = doc.querySelector("video");
-      if (!video) return;
-      if (paused) {
-        video.pause();
-      } else {
-        var playResult = video.play();
-        if (playResult && typeof playResult.catch === "function") {
-          playResult.catch(function () {
-            // Autoplay may still be blocked; muted play is best-effort.
-          });
-        }
-      }
-    } catch (err) {
-      // Cross-origin preview.
-    }
-  }
-
   function pinComposerToVisualBottom() {
     var viewport = window.visualViewport;
     if (!viewport || !chatFrame) return;
@@ -101,12 +80,10 @@
             composing: false,
           })
         : Math.min((lockedWidth * 9) / 16, window.innerHeight * 0.52);
-      setStreamPaused(true);
     } else {
       lockedWidth = null;
       lockedStage = null;
       window.scrollTo(0, 0);
-      setStreamPaused(false);
     }
     fit();
     if (on) {
@@ -446,7 +423,6 @@
       disconnectVideoObserver();
       videoFillMode = "";
       tryEnhanceVideo();
-      if (composing) setStreamPaused(true);
       nudgeVideoHitTarget();
     });
   }

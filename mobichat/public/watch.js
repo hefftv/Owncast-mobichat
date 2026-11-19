@@ -3,15 +3,14 @@
   var chatFrame = document.getElementById("chat-frame");
   var videoFrame = document.getElementById("video-frame");
 
-  // Keyboard UX (touch only): do NOT shrink/reflow the app. Safari often
-  // reduces window.innerHeight when the soft keyboard opens; we keep the last
-  // idle layout sizes and only unlock page scroll so the composer can stay in
-  // view. On blur/close, lock scroll again and remeasure once the keyboard
-  // has fully settled (Safari often restores a scroll offset mid-animation).
+  // Keyboard UX (touch only): do NOT shrink the app while typing, and do
+  // NOT let the page become a scrollport. iOS focus-zooms the Owncast
+  // composer (13px text box) and the embed is height:100dvh inside a shorter
+  // iframe — both leave a zoomed view and extra scroll after send.
   var composerFocused = false;
   var keyboardScroll = false;
-  var keyboardWasOpen = false;
   var idleLayout = null;
+  var chatDoc = null;
   var trimTimers = [];
   var chatFocusArmed = false;
   var chatUserActivated = false;
@@ -60,6 +59,7 @@
     root.style.setProperty("--layout-width", layout.width + "px");
     root.style.setProperty("--app-height", layout.appHeight + "px");
     root.style.setProperty("--stage-height", layout.stage + "px");
+    root.style.height = layout.appHeight + "px";
   }
 
   function clearTrimTimers() {
@@ -68,59 +68,102 @@
     }
   }
 
-  function readViewport() {
+  function resetScroll() {
+    window.scrollTo(0, 0);
+    root.scrollTop = 0;
+    document.body.scrollTop = 0;
+    try {
+      var win = chatFrame && chatFrame.contentWindow;
+      var doc = chatFrame && chatFrame.contentDocument;
+      if (win) win.scrollTo(0, 0);
+      if (doc) {
+        doc.documentElement.scrollTop = 0;
+        if (doc.body) doc.body.scrollTop = 0;
+      }
+    } catch (err) {
+      // Cross-origin in local previews that don't serve real embeds.
+    }
+  }
+
+  // WebKit can keep visualViewport.offsetTop after the keyboard hides even
+  // when scrollY is already 0. Briefly re-enable layout scroll, snap to 0,
+  // then the fixed shell pins the page again.
+  function dropStuckPan(heightPx) {
+    var body = document.body;
+    body.style.position = "relative";
+    root.style.height = heightPx + 1 + "px";
+    window.scrollTo(0, 0);
+    root.scrollTop = 0;
+    body.scrollTop = 0;
+    body.style.position = "";
+    root.style.height = heightPx + "px";
+    resetScroll();
+  }
+
+  function visuallyZoomed() {
+    var vv = window.visualViewport;
+    return !!(vv && vv.scale && Math.abs(vv.scale - 1) > 0.01);
+  }
+
+  function lockChatViewport(doc) {
+    try {
+      var meta = doc.querySelector('meta[name="viewport"]');
+      if (!meta) return;
+      var next =
+        "width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover";
+      if (meta.getAttribute("content") !== next) meta.setAttribute("content", next);
+    } catch (err) {
+      // Cross-origin in local previews that don't serve real embeds.
+    }
+  }
+
+  // Owncast's chat embed is height:100dvh, which is taller than this iframe
+  // and becomes a leftover scrollport. Force it to the iframe box, and lift
+  // the composer by the keyboard overlap without growing the document.
+  function pinChatDocument() {
+    if (!chatDoc || !chatDoc.documentElement) return;
+    var style = chatDoc.getElementById("mobichat-frame-fit");
+    if (!style) {
+      style = chatDoc.createElement("style");
+      style.id = "mobichat-frame-fit";
+      (chatDoc.head || chatDoc.documentElement).appendChild(style);
+    }
+    var overlap = 0;
     var viewportApi = api();
-    var measuredWidth = window.innerWidth;
-    var measuredHeight = window.innerHeight;
-    var baseline = idleLayout ? idleLayout.appHeight : measuredHeight;
-    var next = viewportApi
-      ? viewportApi.computeViewportFit(
-          measuredHeight,
-          window.visualViewport,
-          baseline,
-        )
-      : {
-          appHeight: measuredHeight,
-          keyboard: false,
-        };
-    return {
-      width: measuredWidth,
-      height: measuredHeight,
-      keyboard: !!next.keyboard,
-      viewportApi: viewportApi,
-    };
+    if (
+      composerFocused &&
+      usesMobileShell() &&
+      chatFrame &&
+      viewportApi &&
+      viewportApi.keyboardOverlap &&
+      window.visualViewport
+    ) {
+      overlap = viewportApi.keyboardOverlap(
+        chatFrame.getBoundingClientRect().bottom,
+        window.visualViewport,
+      );
+    }
+    var next =
+      "html,body{height:100%!important;max-height:100%!important;min-height:0!important;" +
+      "overflow:hidden!important;margin:0!important}" +
+      ".embed-container{height:100%!important;max-height:100%!important;min-height:0!important;" +
+      "box-sizing:border-box!important;overflow:hidden!important;padding-bottom:" +
+      overlap +
+      "px!important}" +
+      "[role=textbox],textarea,input{font-size:16px!important}";
+    if (style.textContent !== next) style.textContent = next;
   }
 
-  // After the keyboard closes, Safari often leaves a scrolled layout viewport
-  // (black gap). Force scroll to top and remeasure to the settled size.
-  function trimAfterKeyboard() {
-    if (composerFocused) return;
-    var view = readViewport();
-    if (view.keyboard) return;
-
-    keyboardScroll = false;
-    document.body.classList.remove("keyboard-open");
-    window.scrollTo(0, 0);
-
-    if (!view.viewportApi) return;
-    var layout = view.viewportApi.resolveLayout({
-      width: view.width,
-      appHeight: view.height,
-      hold: false,
-      previous: null,
-    });
-    idleLayout = layout;
-    applyLayout(layout);
-    window.scrollTo(0, 0);
-  }
-
-  function scheduleTrimAfterKeyboard() {
-    clearTrimTimers();
-    trimAfterKeyboard();
-    // iOS finishes keyboard + scroll restoration after blur; retry a few times.
-    [50, 150, 350].forEach(function (ms) {
-      trimTimers.push(setTimeout(trimAfterKeyboard, ms));
-    });
+  function visibleHeight(viewportApi) {
+    if (viewportApi && viewportApi.settledAppHeight) {
+      return viewportApi.settledAppHeight(
+        window.innerHeight,
+        window.visualViewport,
+      );
+    }
+    var vv = window.visualViewport;
+    if (vv && vv.height > 0) return Math.round(vv.height);
+    return window.innerHeight;
   }
 
   function fit() {
@@ -128,35 +171,45 @@
     if (!viewportApi) return;
     refreshClientMode();
 
-    var view = readViewport();
-
-    // Hold sizes whenever the composer is focused or the keyboard is open.
-    // Do not remeasure down to Safari's shrunk innerHeight.
+    // Hold the pre-keyboard size while typing, and while iOS is focus-zoomed
+    // (scale !== 1). A zoomed visual viewport is shorter and must not be saved.
+    var zoomed = visuallyZoomed();
     var hold =
-      usesMobileShell() && (composerFocused || view.keyboard);
+      !!idleLayout && ((usesMobileShell() && composerFocused) || zoomed);
+    var height = hold ? idleLayout.appHeight : visibleHeight(viewportApi);
     var layout = viewportApi.resolveLayout({
-      width: view.width,
-      appHeight: view.height,
+      width: window.innerWidth,
+      appHeight: height,
       hold: hold,
       previous: idleLayout,
     });
     if (!layout.held) idleLayout = layout;
     applyLayout(layout);
 
-    // Unlock scroll on focus (touch shell) so the composer can be reached
-    // without changing layout size.
-    var wantScroll = usesMobileShell() && composerFocused;
-    if (wantScroll !== keyboardScroll) {
-      keyboardScroll = wantScroll;
-      document.body.classList.toggle("keyboard-open", keyboardScroll);
-      if (!keyboardScroll) window.scrollTo(0, 0);
-    }
+    // The parent shell never scrolls. iOS scroll-into-view on the composer
+    // is what leaves the extra space after send.
+    keyboardScroll = false;
+    document.body.classList.remove("keyboard-open");
+    pinChatDocument();
+    window.scrollTo(0, 0);
+    root.scrollTop = 0;
+    document.body.scrollTop = 0;
+    if (!composerFocused) resetScroll();
+  }
 
-    // Keyboard just closed (blur or VV resize): trim leftover scroll gap.
-    if (keyboardWasOpen && !view.keyboard && !composerFocused) {
-      scheduleTrimAfterKeyboard();
+  function scheduleTrimAfterKeyboard() {
+    clearTrimTimers();
+    function trim() {
+      if (composerFocused) return;
+      fit();
+      if (visuallyZoomed()) return;
+      if (idleLayout) dropStuckPan(idleLayout.appHeight);
     }
-    keyboardWasOpen = view.keyboard;
+    trim();
+    // iOS restores scroll after the keyboard animation, often past 350ms.
+    [50, 150, 350, 700, 1100].forEach(function (ms) {
+      trimTimers.push(setTimeout(trim, ms));
+    });
   }
 
   function armChatFocus(doc) {
@@ -215,7 +268,10 @@
 
   function enhanceChatDoc(doc) {
     if (!doc) return;
+    chatDoc = doc;
     armChatFocus(doc);
+    lockChatViewport(doc);
+    pinChatDocument();
     if (doc.getElementById("mobichat-preview-style")) return;
 
     var style = doc.createElement("style");
@@ -484,5 +540,12 @@
   window.addEventListener("resize", fitAndNudge);
   if (window.visualViewport) {
     visualViewport.addEventListener("resize", fitAndNudge);
+    visualViewport.addEventListener("scroll", function () {
+      if (composerFocused) return;
+      fitAndNudge();
+      if (visualViewport.offsetTop > 1 && idleLayout) {
+        dropStuckPan(idleLayout.appHeight);
+      }
+    });
   }
 })();

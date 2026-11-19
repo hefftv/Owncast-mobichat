@@ -1,20 +1,21 @@
 html,
 body {
   margin: 0;
-  height: 100%;
+  width: 100%;
+  height: var(--app-height, 100%);
   background: #000;
   color: #fff;
-}
-
-body {
   overflow: hidden;
 }
 
-/* While composing, allow scrolling so the composer can stay reachable.
-   Layout size is unchanged — we do not shrink the app. */
-body.keyboard-open {
-  overflow: auto;
-  -webkit-overflow-scrolling: touch;
+/* Pin the shell to the top of the layout viewport so iOS cannot keep a
+   panned, taller page (black band under the chat) after the keyboard hides. */
+body {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  overflow: hidden;
 }
 
 .app {
@@ -23,8 +24,7 @@ body.keyboard-open {
   flex-direction: column;
   width: var(--layout-width, 100%);
   max-width: 100%;
-  height: var(--app-height, 100dvh);
-  min-height: var(--app-height, 100dvh);
+  height: var(--app-height, 100%);
   margin: 0;
   padding-bottom: env(safe-area-inset-bottom);
   background: #000;

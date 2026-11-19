@@ -66,6 +66,35 @@
     };
   }
 
+  /**
+   * Height to use once the composer is blurred. iOS often leaves
+   * window.innerHeight stale (still keyboard-short, or taller than the
+   * visible page). The visual viewport is the on-screen height — sizing to
+   * it removes the black band left under the chat.
+   */
+  function settledAppHeight(innerHeight, visualViewport) {
+    if (!visualViewport || !(visualViewport.height > 0)) return innerHeight;
+    // A focus-zoom (scale !== 1) shrinks the visual viewport. Don't adopt it.
+    if (visualViewport.scale && Math.abs(visualViewport.scale - 1) > 0.01) {
+      return innerHeight;
+    }
+    return Math.round(visualViewport.height);
+  }
+
+  /**
+   * How many pixels of the chat iframe sit under the keyboard / visual
+   * viewport. Zero while the page is pinch- or focus-zoomed so we don't
+   * pad in a fake gap.
+   */
+  function keyboardOverlap(rectBottom, visualViewport) {
+    if (!visualViewport || !(visualViewport.height > 0)) return 0;
+    if (visualViewport.scale && Math.abs(visualViewport.scale - 1) > 0.01) {
+      return 0;
+    }
+    var vvBottom = (visualViewport.offsetTop || 0) + visualViewport.height;
+    return Math.max(0, Math.round(rectBottom - vvBottom));
+  }
+
   function stageHeight(opts) {
     var width = opts.width;
     var appHeight = opts.appHeight;
@@ -102,6 +131,8 @@
     KEYBOARD_THRESHOLD: KEYBOARD_THRESHOLD,
     detectClientMode: detectClientMode,
     computeViewportFit: computeViewportFit,
+    settledAppHeight: settledAppHeight,
+    keyboardOverlap: keyboardOverlap,
     stageHeight: stageHeight,
     resolveLayout: resolveLayout,
   };

@@ -9,6 +9,8 @@ const {
   KEYBOARD_THRESHOLD,
   detectClientMode,
   computeViewportFit,
+  settledAppHeight,
+  keyboardOverlap,
   stageHeight,
   resolveLayout,
 } = require("../public/viewport-fit.js");
@@ -108,6 +110,41 @@ scenario("resolveLayout remeasures after hold ends", () => {
   assert.strictEqual(after.held, false);
   assert.strictEqual(after.width, LANDSCAPE.width);
   assert.strictEqual(after.appHeight, LANDSCAPE.innerHeight);
+});
+
+scenario("settled height follows the visual viewport, not stale innerHeight", () => {
+  assert.strictEqual(settledAppHeight(844, null), 844);
+  // iOS often leaves innerHeight keyboard-short after dismiss.
+  assert.strictEqual(
+    settledAppHeight(520, { height: 844, offsetTop: 0, scale: 1 }),
+    844,
+  );
+  // A stuck layout viewport taller than the screen must not be kept.
+  assert.strictEqual(
+    settledAppHeight(1100, { height: 844, offsetTop: 80, scale: 1 }),
+    844,
+  );
+  // Focus-zoom must not be stored as the shell height.
+  assert.strictEqual(
+    settledAppHeight(844, { height: 700, offsetTop: 0, scale: 1.2 }),
+    844,
+  );
+});
+
+scenario("keyboard overlap is the iframe area under the visual viewport", () => {
+  assert.strictEqual(keyboardOverlap(800, null), 0);
+  assert.strictEqual(
+    keyboardOverlap(800, { height: 500, offsetTop: 0, scale: 1 }),
+    300,
+  );
+  assert.strictEqual(
+    keyboardOverlap(400, { height: 700, offsetTop: 0, scale: 1 }),
+    0,
+  );
+  assert.strictEqual(
+    keyboardOverlap(800, { height: 400, offsetTop: 0, scale: 1.3 }),
+    0,
+  );
 });
 
 scenario("trim after keyboard forces a fresh idle measure", () => {

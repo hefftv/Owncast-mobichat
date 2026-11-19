@@ -126,14 +126,10 @@
     var viewport = window.visualViewport;
     var next = viewportApi.computeViewportFit(window.innerHeight, viewport);
 
-    // Soft-keyboard fallback — touch clients only.
-    if (usesMobileShell() && !composing && next.keyboard) {
-      setComposing(true);
-      return;
-    }
-    if (composing && !next.keyboard) {
-      // Keep composing until chat blur clears it; vv can flicker mid-key.
-    }
+    // Do NOT infer composing from visualViewport shrink alone — on iOS the
+    // URL/tool chrome often makes vv shorter than innerHeight at idle, which
+    // used to force scroll-to-bottom on load and hide the player controls.
+    // Scroll/pin is a dynamic toggle from chat composer focus only.
 
     var width = composing && lockedWidth != null ? lockedWidth : window.innerWidth;
     var stage = viewportApi.stageHeight({
@@ -302,6 +298,9 @@
     "max-height:100%!important;min-height:0!important;" +
     "overflow:hidden!important;background:#000;box-sizing:border-box!important}";
 
+  // Stretch the shell + player box, but do NOT absolute-position Owncast's
+  // player chrome / control bar (broad [class*='container'] rules smashed
+  // Video.js hit targets after resize).
   var ONLINE_CSS =
     SHELL_CSS +
     "[class*='onlineContainer']{height:100%!important;max-height:100%!important;" +
@@ -315,12 +314,21 @@
     "[class*='onlineContainer']>[class*='Statusbar']{" +
     "flex:0 0 auto!important;flex-shrink:0!important;height:auto!important;" +
     "max-height:none!important}" +
-    "#player [class*='OwncastPlayer'],#player [class*='container']," +
-    "#player .video-js,#player .video-js .vjs-tech,#player video{" +
+    "#player .video-js{" +
     "position:absolute!important;inset:0!important;width:100%!important;" +
     "height:100%!important;max-height:none!important;min-height:0!important;" +
-    "aspect-ratio:auto!important;max-width:none!important}" +
-    "#player video,#player .vjs-tech{object-fit:contain!important}";
+    "aspect-ratio:auto!important}" +
+    "#player .video-js .vjs-tech,#player video{" +
+    "position:absolute!important;inset:0!important;width:100%!important;" +
+    "height:100%!important;max-height:none!important;min-height:0!important;" +
+    "object-fit:contain!important}" +
+    "#player .vjs-control-bar,#player .vjs-big-play-button," +
+    "#player .vjs-loading-spinner,#player .vjs-error-display," +
+    "#player .vjs-modal-dialog,#player .vjs-text-track-display{" +
+    "z-index:2!important;pointer-events:auto!important}" +
+    "#player .vjs-control-bar{position:absolute!important;left:0!important;" +
+    "right:0!important;bottom:0!important;width:auto!important;height:auto!important;" +
+    "inset:auto 0 0 0!important}";
 
   var OFFLINE_CSS =
     SHELL_CSS +
@@ -381,6 +389,54 @@
     }
   }
 
+  // Safari can leave a stale hit-test layer on the iframe after the stage
+  // box changes size; a tiny compositing nudge restores control taps.
+  var nudgeTimer = null;
+  function nudgeVideoHitTarget() {
+    if (!videoFrame) return;
+    if (nudgeTimer) clearTimeout(nudgeTimer);
+    nudgeTimer = setTimeout(function () {
+      nudgeTimer = null;
+      videoFrame.style.webkitTransform = "translateZ(0)";
+      videoFrame.style.transform = "translateZ(0)";
+      requestAnimationFrame(function () {
+        videoFrame.style.webkitTransform = "";
+        videoFrame.style.transform = "";
+        try {
+          var doc = videoFrame.contentDocument;
+          var win = videoFrame.contentWindow;
+          if (win) {
+            win.dispatchEvent(new Event("resize"));
+          }
+          // Video.js listens for player dimension changes.
+          var vjs = doc && doc.querySelector(".video-js");
+          if (vjs && typeof win !== "undefined") {
+            var players = win.videojs && win.videojs.getPlayers && win.videojs.getPlayers();
+            if (players) {
+              Object.keys(players).forEach(function (id) {
+                var p = players[id];
+                if (p && typeof p.trigger === "function") p.trigger("resize");
+              });
+            }
+          }
+        } catch (err) {
+          // Cross-origin or player not ready.
+        }
+      });
+    }, 50);
+  }
+
+  var lastFitKey = "";
+  function fitAndNudge() {
+    var key = window.innerWidth + "x" + window.innerHeight + ":" + (composing ? "1" : "0");
+    fit();
+    if (key !== lastFitKey) {
+      lastFitKey = key;
+      if (!composing) window.scrollTo(0, 0);
+      nudgeVideoHitTarget();
+    }
+  }
+
   chatFrame.addEventListener("load", function () {
     chatFocusArmed = false;
     tryEnhanceChat();
@@ -391,6 +447,7 @@
       videoFillMode = "";
       tryEnhanceVideo();
       if (composing) setStreamPaused(true);
+      nudgeVideoHitTarget();
     });
   }
   setInterval(function () {
@@ -398,13 +455,17 @@
     tryEnhanceVideo();
   }, 1000);
 
-  fit();
-  window.addEventListener("resize", fit);
+  // Idle load: stream on top, no scroll offset.
+  window.scrollTo(0, 0);
+  fitAndNudge();
+  window.addEventListener("resize", fitAndNudge);
   if (window.visualViewport) {
-    visualViewport.addEventListener("resize", fit);
+    visualViewport.addEventListener("resize", function () {
+      fitAndNudge();
+      if (composing) pinComposerToVisualBottom();
+    });
     visualViewport.addEventListener("scroll", function () {
       if (composing) pinComposerToVisualBottom();
-      else fit();
     });
   }
 })();

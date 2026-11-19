@@ -10,6 +10,8 @@ Local long-lived build (cache-bust `?v=0.1.5a`); package SemVer stays **0.1.5** 
 - Twitch-like keyboard: lock layout width + stage height, allow page scroll so the stream can sit partially off-screen, pin the chat composer to the visual-viewport bottom
 - Pause the embed while the chat composer is focused; resume on blur
 - Touch-aware shell: soft-keyboard / pause-while-typing only for `(pointer: coarse)` / `(hover: none)` clients; fine-pointer desktop keeps a static stacked layout
+- Scroll-to-composer is focus-only (not on load) so Safari idle chrome no longer pins the page to the bottom and blocks player taps
+- Keep Video.js control bar / big-play hittable after resize (stop absolute-stretching Owncast player chrome; nudge iframe hit-testing)
 
 ## [0.1.5] — 2026-11-18
 

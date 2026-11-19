@@ -3,20 +3,196 @@
   var chatFrame = document.getElementById("chat-frame");
   var videoFrame = document.getElementById("video-frame");
 
-  function fit() {
-    var api = window.MobichatViewport;
-    if (!api) return;
+  var composing = false;
+  var lockedWidth = null;
+  var lockedStage = null;
+  var chatFocusArmed = false;
+  var clientMode = { mobileShell: false, touchPrimary: false };
+
+  function api() {
+    return window.MobichatViewport;
+  }
+
+  function refreshClientMode() {
+    var viewportApi = api();
+    clientMode = viewportApi
+      ? viewportApi.detectClientMode(window)
+      : { mobileShell: false, touchPrimary: false, noHover: false, narrow: false };
+    document.body.classList.toggle("touch-client", !!clientMode.mobileShell);
+    document.body.classList.toggle("pointer-client", !clientMode.mobileShell);
+    root.dataset.client = clientMode.mobileShell ? "touch" : "pointer";
+    return clientMode;
+  }
+
+  function usesMobileShell() {
+    return !!clientMode.mobileShell;
+  }
+
+  function isComposerTarget(el) {
+    if (!el || !el.tagName) return false;
+    var tag = el.tagName.toLowerCase();
+    if (tag === "textarea") return true;
+    if (tag === "input") {
+      var type = (el.getAttribute("type") || "text").toLowerCase();
+      return (
+        type === "text" ||
+        type === "search" ||
+        type === "email" ||
+        type === "url" ||
+        type === "tel" ||
+        type === ""
+      );
+    }
+    if (el.isContentEditable) return true;
+    // Owncast chat composer is often a contenteditable div with role=textbox.
+    if (el.getAttribute && el.getAttribute("role") === "textbox") return true;
+    return false;
+  }
+
+  function setStreamPaused(paused) {
+    try {
+      var doc = videoFrame && videoFrame.contentDocument;
+      if (!doc) return;
+      var video = doc.querySelector("video");
+      if (!video) return;
+      if (paused) {
+        video.pause();
+      } else {
+        var playResult = video.play();
+        if (playResult && typeof playResult.catch === "function") {
+          playResult.catch(function () {
+            // Autoplay may still be blocked; muted play is best-effort.
+          });
+        }
+      }
+    } catch (err) {
+      // Cross-origin preview.
+    }
+  }
+
+  function pinComposerToVisualBottom() {
     var viewport = window.visualViewport;
-    var next = api.computeViewportFit(window.innerHeight, viewport);
-    var stage = api.stageHeight({
-      width: window.innerWidth,
+    if (!viewport || !chatFrame) return;
+    var rect = chatFrame.getBoundingClientRect();
+    var vvBottom = viewport.offsetTop + viewport.height;
+    var delta = rect.bottom - vvBottom;
+    if (Math.abs(delta) > 2) {
+      window.scrollBy(0, delta);
+    }
+  }
+
+  function setComposing(on) {
+    // Desktop / fine-pointer: never enter Twitch keyboard shell.
+    if (on && !usesMobileShell()) return;
+    if (on === composing) {
+      if (on) pinComposerToVisualBottom();
+      return;
+    }
+    composing = on;
+    document.body.classList.toggle("chat-composing", on);
+    document.body.classList.toggle("keyboard", on);
+    var viewportApi = api();
+    if (on) {
+      lockedWidth = window.innerWidth;
+      lockedStage = viewportApi
+        ? viewportApi.stageHeight({
+            width: lockedWidth,
+            appHeight: window.innerHeight,
+            composing: false,
+          })
+        : Math.min((lockedWidth * 9) / 16, window.innerHeight * 0.52);
+      setStreamPaused(true);
+    } else {
+      lockedWidth = null;
+      lockedStage = null;
+      window.scrollTo(0, 0);
+      setStreamPaused(false);
+    }
+    fit();
+    if (on) {
+      requestAnimationFrame(pinComposerToVisualBottom);
+    }
+  }
+
+  function fit() {
+    var viewportApi = api();
+    if (!viewportApi) return;
+    refreshClientMode();
+    // Leaving mobile shell (e.g. tablet docked to desktop) clears composing.
+    if (composing && !usesMobileShell()) {
+      setComposing(false);
+      return;
+    }
+    var viewport = window.visualViewport;
+    var next = viewportApi.computeViewportFit(window.innerHeight, viewport);
+
+    // Soft-keyboard fallback — touch clients only.
+    if (usesMobileShell() && !composing && next.keyboard) {
+      setComposing(true);
+      return;
+    }
+    if (composing && !next.keyboard) {
+      // Keep composing until chat blur clears it; vv can flicker mid-key.
+    }
+
+    var width = composing && lockedWidth != null ? lockedWidth : window.innerWidth;
+    var stage = viewportApi.stageHeight({
+      width: width,
       appHeight: next.appHeight,
-      keyboard: next.keyboard,
+      composing: composing,
+      lockedStage: lockedStage,
     });
-    root.style.setProperty("--app-height", next.appHeight + "px");
-    root.style.setProperty("--app-offset", next.appOffset + "px");
+    var chatMin = viewportApi.chatPaneHeight({
+      width: width,
+      appHeight: next.appHeight,
+      visualHeight: next.visualHeight,
+      composing: composing,
+      lockedStage: lockedStage,
+    });
+    var docHeight = composing
+      ? viewportApi.documentHeight({
+          width: width,
+          appHeight: next.appHeight,
+          visualHeight: next.visualHeight,
+          composing: true,
+          lockedStage: lockedStage,
+        })
+      : next.appHeight;
+
+    root.style.setProperty("--layout-width", width + "px");
     root.style.setProperty("--stage-height", stage + "px");
-    document.body.classList.toggle("keyboard", !!next.keyboard);
+    root.style.setProperty("--chat-min-height", chatMin + "px");
+    root.style.setProperty("--app-height", docHeight + "px");
+
+    if (composing) {
+      pinComposerToVisualBottom();
+    }
+  }
+
+  function armChatFocus(doc) {
+    if (!doc || chatFocusArmed) return;
+    chatFocusArmed = true;
+    doc.addEventListener(
+      "focusin",
+      function (event) {
+        if (!usesMobileShell()) return;
+        if (isComposerTarget(event.target)) setComposing(true);
+      },
+      true,
+    );
+    doc.addEventListener(
+      "focusout",
+      function () {
+        setTimeout(function () {
+          try {
+            if (!isComposerTarget(doc.activeElement)) setComposing(false);
+          } catch (err) {
+            setComposing(false);
+          }
+        }, 60);
+      },
+      true,
+    );
   }
 
   // Same-origin chat iframe: preview https image links under messages.
@@ -24,7 +200,9 @@
     /^https:\/\/[^\s<>"']+\.(?:gif|png|jpe?g|webp)(?:\?[^\s<>"']*)?$/i;
 
   function enhanceChatDoc(doc) {
-    if (!doc || doc.getElementById("mobichat-preview-style")) return;
+    if (!doc) return;
+    armChatFocus(doc);
+    if (doc.getElementById("mobichat-preview-style")) return;
 
     var style = doc.createElement("style");
     style.id = "mobichat-preview-style";
@@ -116,7 +294,6 @@
   // Owncast swaps /embed/video between OfflineEmbed and onlineContainer when
   // the stream starts/stops. Those trees are different — online needs flex
   // + height:0 player tricks; offline must NOT get those or it collapses.
-  // Re-apply whenever the mode changes (don't leave live rules on offline).
   var videoFillMode = "";
   var videoObserver = null;
 
@@ -172,9 +349,6 @@
 
     if (!videoObserver && doc.body) {
       videoObserver = new MutationObserver(function () {
-        // Only re-run when online/offline/shell mode actually flips.
-        // Clearing mode on every childList mutation rewrote CSS constantly
-        // (status/timer React updates) without changing layout.
         var nextOnline = !!doc.querySelector("[class*='onlineContainer']");
         var nextOffline = !!doc.querySelector("[class*='offlineContainer']");
         var nextMode = nextOnline ? "online" : nextOffline ? "offline" : "shell";
@@ -207,16 +381,18 @@
     }
   }
 
-  chatFrame.addEventListener("load", tryEnhanceChat);
+  chatFrame.addEventListener("load", function () {
+    chatFocusArmed = false;
+    tryEnhanceChat();
+  });
   if (videoFrame) {
     videoFrame.addEventListener("load", function () {
-      // Drop the prior document's observer before attaching to the new one.
       disconnectVideoObserver();
       videoFillMode = "";
       tryEnhanceVideo();
+      if (composing) setStreamPaused(true);
     });
   }
-  // Keep watching — stream online/offline can flip after first paint.
   setInterval(function () {
     tryEnhanceChat();
     tryEnhanceVideo();
@@ -226,6 +402,9 @@
   window.addEventListener("resize", fit);
   if (window.visualViewport) {
     visualViewport.addEventListener("resize", fit);
-    visualViewport.addEventListener("scroll", fit);
+    visualViewport.addEventListener("scroll", function () {
+      if (composing) pinComposerToVisualBottom();
+      else fit();
+    });
   }
 })();

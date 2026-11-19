@@ -1,7 +1,7 @@
 html,
 body {
   margin: 0;
-  height: 100%;
+  min-height: 100%;
   background: #000;
   color: #fff;
 }
@@ -10,27 +10,37 @@ body {
   overflow: hidden;
 }
 
+body.chat-composing {
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .app {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  height: 100dvh;
+  width: var(--layout-width, 100%);
+  max-width: 100%;
   height: var(--app-height, 100dvh);
-  transform: translateY(var(--app-offset, 0px));
   padding-bottom: env(safe-area-inset-bottom);
   background: #000;
+  /* No transform — Safari breaks iframe player hit-testing under transformed ancestors. */
+}
+
+body.chat-composing .app {
+  height: auto;
+  min-height: var(--app-height, 100dvh);
 }
 
 .stage {
   position: relative;
   flex: 0 0 auto;
   width: 100%;
-  /* watch.js sets --stage-height from viewport-fit.js so keyboard open
-     (esp. landscape) keeps a usable chat pane for scrolling/composer. */
   height: var(--stage-height, min(calc(100vw * 9 / 16), 52dvh));
   background: #000;
   overflow: hidden;
+  /* Let taps reach the embed player (Back is a separate stacking context). */
+  pointer-events: auto;
 }
 
 .stage iframe {
@@ -41,6 +51,9 @@ body {
   height: 100%;
   border: 0;
   background: #000;
+  /* Explicit so Safari treats the iframe as the hit target. */
+  pointer-events: auto;
+  z-index: 0;
 }
 
 .back {
@@ -54,6 +67,7 @@ body {
   color: #fff;
   font: 600 13px/1.2 system-ui, sans-serif;
   text-decoration: none;
+  pointer-events: auto;
 }
 
 .back:focus-visible {
@@ -67,4 +81,19 @@ body {
   width: 100%;
   border: 0;
   background: #111;
+}
+
+body.chat-composing .chat {
+  flex: 0 0 auto;
+  min-height: var(--chat-min-height, 160px);
+  height: var(--chat-min-height, 160px);
+}
+
+/* Desktop / fine-pointer: static stacked shell — no keyboard scroll mode. */
+body.pointer-client {
+  overflow: hidden;
+}
+
+body.pointer-client .app {
+  height: var(--app-height, 100dvh);
 }

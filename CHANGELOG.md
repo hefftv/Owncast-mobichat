@@ -12,6 +12,7 @@ Local long-lived build (cache-bust `?v=0.1.5a`); package SemVer stays **0.1.5** 
 - Touch-aware shell: soft-keyboard / pause-while-typing only for `(pointer: coarse)` / `(hover: none)` clients; fine-pointer desktop keeps a static stacked layout
 - Scroll-to-composer is focus-only (not on load) so Safari idle chrome no longer pins the page to the bottom and blocks player taps
 - Keep Video.js control bar / big-play hittable after resize (stop absolute-stretching Owncast player chrome; nudge iframe hit-testing)
+- Keyboard: keep the idle stacked layout while typing (Safari shrinks `innerHeight`); unlock scroll only — no app shrink, no scroll-pin
 
 ## [0.1.5] — 2026-11-18
 

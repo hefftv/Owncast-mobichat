@@ -3,10 +3,15 @@
   var chatFrame = document.getElementById("chat-frame");
   var videoFrame = document.getElementById("video-frame");
 
-  var composing = false;
-  var lockedWidth = null;
-  var lockedStage = null;
+  // Keyboard UX (touch only): do NOT shrink/reflow the app. Safari often
+  // reduces window.innerHeight when the soft keyboard opens; we keep the last
+  // idle layout sizes and only unlock page scroll so the composer can stay in
+  // view. On blur/close, lock scroll again and remeasure.
+  var composerFocused = false;
+  var keyboardScroll = false;
+  var idleLayout = null;
   var chatFocusArmed = false;
+  var chatUserActivated = false;
   var clientMode = { mobileShell: false, touchPrimary: false };
 
   function api() {
@@ -44,101 +49,50 @@
       );
     }
     if (el.isContentEditable) return true;
-    // Owncast chat composer is often a contenteditable div with role=textbox.
     if (el.getAttribute && el.getAttribute("role") === "textbox") return true;
     return false;
   }
 
-  function pinComposerToVisualBottom() {
-    var viewport = window.visualViewport;
-    if (!viewport || !chatFrame) return;
-    var rect = chatFrame.getBoundingClientRect();
-    var vvBottom = viewport.offsetTop + viewport.height;
-    var delta = rect.bottom - vvBottom;
-    if (Math.abs(delta) > 2) {
-      window.scrollBy(0, delta);
-    }
-  }
-
-  function setComposing(on) {
-    // Desktop / fine-pointer: never enter Twitch keyboard shell.
-    if (on && !usesMobileShell()) return;
-    if (on === composing) {
-      if (on) pinComposerToVisualBottom();
-      return;
-    }
-    composing = on;
-    document.body.classList.toggle("chat-composing", on);
-    document.body.classList.toggle("keyboard", on);
-    var viewportApi = api();
-    if (on) {
-      lockedWidth = window.innerWidth;
-      lockedStage = viewportApi
-        ? viewportApi.stageHeight({
-            width: lockedWidth,
-            appHeight: window.innerHeight,
-            composing: false,
-          })
-        : Math.min((lockedWidth * 9) / 16, window.innerHeight * 0.52);
-    } else {
-      lockedWidth = null;
-      lockedStage = null;
-      window.scrollTo(0, 0);
-    }
-    fit();
-    if (on) {
-      requestAnimationFrame(pinComposerToVisualBottom);
-    }
+  function applyLayout(layout) {
+    root.style.setProperty("--layout-width", layout.width + "px");
+    root.style.setProperty("--app-height", layout.appHeight + "px");
+    root.style.setProperty("--stage-height", layout.stage + "px");
   }
 
   function fit() {
     var viewportApi = api();
     if (!viewportApi) return;
     refreshClientMode();
-    // Leaving mobile shell (e.g. tablet docked to desktop) clears composing.
-    if (composing && !usesMobileShell()) {
-      setComposing(false);
-      return;
-    }
-    var viewport = window.visualViewport;
-    var next = viewportApi.computeViewportFit(window.innerHeight, viewport);
 
-    // Do NOT infer composing from visualViewport shrink alone — on iOS the
-    // URL/tool chrome often makes vv shorter than innerHeight at idle, which
-    // used to force scroll-to-bottom on load and hide the player controls.
-    // Scroll/pin is a dynamic toggle from chat composer focus only.
+    var measuredWidth = window.innerWidth;
+    var measuredHeight = window.innerHeight;
+    var baseline = idleLayout ? idleLayout.appHeight : measuredHeight;
+    var next = viewportApi.computeViewportFit(
+      measuredHeight,
+      window.visualViewport,
+      baseline,
+    );
 
-    var width = composing && lockedWidth != null ? lockedWidth : window.innerWidth;
-    var stage = viewportApi.stageHeight({
-      width: width,
-      appHeight: next.appHeight,
-      composing: composing,
-      lockedStage: lockedStage,
+    // Hold sizes whenever the composer is focused or the keyboard is open.
+    // Do not remeasure down to Safari's shrunk innerHeight.
+    var hold =
+      usesMobileShell() && (composerFocused || next.keyboard);
+    var layout = viewportApi.resolveLayout({
+      width: measuredWidth,
+      appHeight: measuredHeight,
+      hold: hold,
+      previous: idleLayout,
     });
-    var chatMin = viewportApi.chatPaneHeight({
-      width: width,
-      appHeight: next.appHeight,
-      visualHeight: next.visualHeight,
-      composing: composing,
-      lockedStage: lockedStage,
-    });
-    var docHeight = composing
-      ? viewportApi.documentHeight({
-          width: width,
-          appHeight: next.appHeight,
-          visualHeight: next.visualHeight,
-          composing: true,
-          lockedStage: lockedStage,
-        })
-      : next.appHeight;
+    if (!layout.held) idleLayout = layout;
+    applyLayout(layout);
 
-    root.style.setProperty("--layout-width", width + "px");
-    root.style.setProperty("--stage-height", stage + "px");
-    root.style.setProperty("--chat-min-height", chatMin + "px");
-    root.style.setProperty("--app-height", docHeight + "px");
-
-    if (composing) {
-      pinComposerToVisualBottom();
+    // Unlock scroll on focus (touch shell) so the composer can be reached
+    // without changing layout size.
+    var wantScroll = usesMobileShell() && composerFocused;
+    if (wantScroll !== keyboardScroll) {
+      keyboardScroll = wantScroll;
+      document.body.classList.toggle("keyboard-open", keyboardScroll);
+      if (!keyboardScroll) window.scrollTo(0, 0);
     }
   }
 
@@ -146,10 +100,27 @@
     if (!doc || chatFocusArmed) return;
     chatFocusArmed = true;
     doc.addEventListener(
+      "pointerdown",
+      function () {
+        chatUserActivated = true;
+      },
+      true,
+    );
+    doc.addEventListener(
+      "touchstart",
+      function () {
+        chatUserActivated = true;
+      },
+      true,
+    );
+    doc.addEventListener(
       "focusin",
       function (event) {
         if (!usesMobileShell()) return;
-        if (isComposerTarget(event.target)) setComposing(true);
+        if (!chatUserActivated) return;
+        if (!isComposerTarget(event.target)) return;
+        composerFocused = true;
+        fit();
       },
       true,
     );
@@ -158,9 +129,13 @@
       function () {
         setTimeout(function () {
           try {
-            if (!isComposerTarget(doc.activeElement)) setComposing(false);
+            if (!isComposerTarget(doc.activeElement)) {
+              composerFocused = false;
+              fit();
+            }
           } catch (err) {
-            setComposing(false);
+            composerFocused = false;
+            fit();
           }
         }, 60);
       },
@@ -405,12 +380,19 @@
 
   var lastFitKey = "";
   function fitAndNudge() {
-    var key = window.innerWidth + "x" + window.innerHeight + ":" + (composing ? "1" : "0");
+    var before = idleLayout
+      ? idleLayout.width + "x" + idleLayout.appHeight + ":" + idleLayout.stage
+      : "";
     fit();
+    var after = idleLayout
+      ? idleLayout.width + "x" + idleLayout.appHeight + ":" + idleLayout.stage
+      : "";
+    var key = after + ":" + (keyboardScroll ? "1" : "0");
     if (key !== lastFitKey) {
       lastFitKey = key;
-      if (!composing) window.scrollTo(0, 0);
-      nudgeVideoHitTarget();
+      if (!keyboardScroll) window.scrollTo(0, 0);
+      // Only nudge the player when the laid-out stage size actually changed.
+      if (before !== after) nudgeVideoHitTarget();
     }
   }
 
@@ -431,17 +413,10 @@
     tryEnhanceVideo();
   }, 1000);
 
-  // Idle load: stream on top, no scroll offset.
   window.scrollTo(0, 0);
   fitAndNudge();
   window.addEventListener("resize", fitAndNudge);
   if (window.visualViewport) {
-    visualViewport.addEventListener("resize", function () {
-      fitAndNudge();
-      if (composing) pinComposerToVisualBottom();
-    });
-    visualViewport.addEventListener("scroll", function () {
-      if (composing) pinComposerToVisualBottom();
-    });
+    visualViewport.addEventListener("resize", fitAndNudge);
   }
 })();

@@ -1,7 +1,7 @@
 html,
 body {
   margin: 0;
-  min-height: 100%;
+  height: 100%;
   background: #000;
   color: #fff;
 }
@@ -10,7 +10,9 @@ body {
   overflow: hidden;
 }
 
-body.chat-composing {
+/* While composing, allow scrolling so the composer can stay reachable.
+   Layout size is unchanged — we do not shrink the app. */
+body.keyboard-open {
   overflow: auto;
   -webkit-overflow-scrolling: touch;
 }
@@ -22,14 +24,11 @@ body.chat-composing {
   width: var(--layout-width, 100%);
   max-width: 100%;
   height: var(--app-height, 100dvh);
+  min-height: var(--app-height, 100dvh);
+  margin: 0;
   padding-bottom: env(safe-area-inset-bottom);
   background: #000;
-  /* No transform — Safari breaks iframe player hit-testing under transformed ancestors. */
-}
-
-body.chat-composing .app {
-  height: auto;
-  min-height: var(--app-height, 100dvh);
+  overflow: hidden;
 }
 
 .stage {
@@ -39,7 +38,6 @@ body.chat-composing .app {
   height: var(--stage-height, min(calc(100vw * 9 / 16), 52dvh));
   background: #000;
   overflow: hidden;
-  /* Let taps reach the embed player (Back is a separate stacking context). */
   pointer-events: auto;
 }
 
@@ -51,7 +49,6 @@ body.chat-composing .app {
   height: 100%;
   border: 0;
   background: #000;
-  /* Explicit so Safari treats the iframe as the hit target. */
   pointer-events: auto;
   z-index: 0;
 }
@@ -83,17 +80,6 @@ body.chat-composing .app {
   background: #111;
 }
 
-body.chat-composing .chat {
-  flex: 0 0 auto;
-  min-height: var(--chat-min-height, 160px);
-  height: var(--chat-min-height, 160px);
-}
-
-/* Desktop / fine-pointer: static stacked shell — no keyboard scroll mode. */
 body.pointer-client {
   overflow: hidden;
-}
-
-body.pointer-client .app {
-  height: var(--app-height, 100dvh);
 }

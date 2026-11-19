@@ -2,8 +2,10 @@
  * Loaded by public/watch.js in the browser and by __tests__/keyboard-layout.test.js
  * under Node (CommonJS).
  *
- * 0.1.5a Twitch-like model: when composing, keep the pre-keyboard stage height
- * (stream may scroll partially off-screen) instead of shrinking the player.
+ * Keyboard contract: never shrink the stacked layout while the soft keyboard
+ * is up. Safari often reduces window.innerHeight when the keyboard opens; the
+ * page must keep the last idle width/height/stage instead of remeasuring down.
+ * Scroll may unlock so the composer can stay reachable — sizes do not change.
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -12,13 +14,12 @@
     root.MobichatViewport = factory();
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
-  var MIN_CHAT_WITH_KEYBOARD = 160;
   var KEYBOARD_THRESHOLD = 140;
 
   /**
-   * Mobile-shell UX (soft keyboard scroll + pause-while-typing) is for
-   * touch-primary clients. Desktop fine-pointer users keep a static stacked
-   * layout even if they open /plugins/mobichat/ via the action button.
+   * Mobile-shell UX (soft keyboard scroll while typing) is for touch-primary
+   * clients. Desktop fine-pointer users keep a static stacked layout even if
+   * they open /plugins/mobichat/ via the action button.
    *
    * Uses CSS media: (pointer: coarse) / (hover: none). Do not key only on
    * width — that conflates a narrow desktop window with a phone.
@@ -46,15 +47,18 @@
     };
   }
 
-  function computeViewportFit(innerHeight, visualViewport) {
+  function computeViewportFit(innerHeight, visualViewport, baselineHeight) {
     var vvHeight = visualViewport ? visualViewport.height : innerHeight;
     var offset = visualViewport ? visualViewport.offsetTop : 0;
+    // Compare VV to the idle baseline when available. On iOS, innerHeight often
+    // shrinks with the keyboard, so innerHeight - vvHeight can be ~0.
+    var base =
+      baselineHeight != null && baselineHeight > 0 ? baselineHeight : innerHeight;
     var keyboard = !!(
       visualViewport &&
-      innerHeight - visualViewport.height > KEYBOARD_THRESHOLD
+      base - visualViewport.height > KEYBOARD_THRESHOLD
     );
     return {
-      // Idle layout uses the layout viewport; vv height is for pin/scroll only.
       appHeight: innerHeight,
       visualHeight: vvHeight,
       appOffset: offset,
@@ -65,34 +69,40 @@
   function stageHeight(opts) {
     var width = opts.width;
     var appHeight = opts.appHeight;
-    if (opts.composing && opts.lockedStage != null) {
-      return Math.max(0, opts.lockedStage);
-    }
     return Math.min((width * 9) / 16, appHeight * 0.52);
   }
 
-  function chatPaneHeight(opts) {
-    var stage = stageHeight(opts);
-    if (opts.composing) {
-      // Twitch-like: chat pane is at least the visual viewport (or min),
-      // so the page can scroll the stream off the top while the composer stays.
-      var visual = opts.visualHeight != null ? opts.visualHeight : opts.appHeight;
-      return Math.max(MIN_CHAT_WITH_KEYBOARD, visual);
+  /**
+   * Keep the last idle layout while the keyboard is open (or the caller is
+   * holding layout during composer focus). Otherwise accept the new measure.
+   */
+  function resolveLayout(opts) {
+    var previous = opts.previous || null;
+    var hold = !!opts.hold;
+    if (hold && previous) {
+      return {
+        width: previous.width,
+        appHeight: previous.appHeight,
+        stage: previous.stage,
+        held: true,
+      };
     }
-    return Math.max(0, opts.appHeight - stage);
-  }
-
-  function documentHeight(opts) {
-    return stageHeight(opts) + chatPaneHeight(opts);
+    var width = opts.width;
+    var appHeight = opts.appHeight;
+    var stage = stageHeight({ width: width, appHeight: appHeight });
+    return {
+      width: width,
+      appHeight: appHeight,
+      stage: stage,
+      held: false,
+    };
   }
 
   return {
     KEYBOARD_THRESHOLD: KEYBOARD_THRESHOLD,
-    MIN_CHAT_WITH_KEYBOARD: MIN_CHAT_WITH_KEYBOARD,
     detectClientMode: detectClientMode,
     computeViewportFit: computeViewportFit,
     stageHeight: stageHeight,
-    chatPaneHeight: chatPaneHeight,
-    documentHeight: documentHeight,
+    resolveLayout: resolveLayout,
   };
 });

@@ -2,6 +2,15 @@
 
 All notable releases of the `mobichat` Owncast plugin.
 
+## [0.1.5a] — unreleased (local)
+
+Local long-lived build (cache-bust `?v=0.1.5a`); package SemVer stays **0.1.5** until a catalog tag.
+
+- Safari: drop legacy `allowfullscreen` (Permissions Policy `allow` only); remove `transform` offset so iframe player controls receive taps
+- Twitch-like keyboard: lock layout width + stage height, allow page scroll so the stream can sit partially off-screen, pin the chat composer to the visual-viewport bottom
+- Pause the embed while the chat composer is focused; resume on blur
+- Touch-aware shell: soft-keyboard / pause-while-typing only for `(pointer: coarse)` / `(hover: none)` clients; fine-pointer desktop keeps a static stacked layout
+
 ## [0.1.5] — 2026-11-18
 
 - Keep stream above chat (the short-lived 0.1.4 dock-under-chat experiment was never tagged for the catalog)

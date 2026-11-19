@@ -1,6 +1,8 @@
 // Inlined into the Owncast viewer. When Owncast is in its mobile layout
 // (floating Chat button), open /plugins/mobichat/ instead of the modal.
-// Follow Owncast's mobile UI — do not re-check viewport width here.
+// Follow Owncast's mobile UI chrome — do not re-check viewport width here.
+// The watch page itself further splits touch vs fine-pointer UX
+// (see public/viewport-fit.js detectClientMode).
 // Owncast only hosts plugin HTTP under /plugins/<slug>/ — there is no
 // supported way for a plugin to claim /stream/mobile/ on the Owncast process.
 (function () {

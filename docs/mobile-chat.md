@@ -37,6 +37,7 @@ The embed guide is the supported way to place video and chat on a page we contro
 2. When Owncast is in its mobile layout (floating Chat button), a handoff takes them to `/plugins/<slug>/` on the same Owncast origin. The handoff follows that mobile UI, not a separate width check.
 3. The stream fills the full width at the top (16:9 from the viewport).
 4. Chat fills the rest of the screen and stays open, composer at the bottom.
+5. On the watch page, touch-primary clients (`pointer: coarse` / `hover: none`) get soft-keyboard scroll + pause-while-typing; fine-pointer desktop clients get a static stacked layout.
 
 When Owncast is in desktop layout (side chat), the stacked page is still a direct link for anyone who wants that layout.
 

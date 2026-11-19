@@ -2,7 +2,7 @@
 
 When Owncast is in its mobile layout, chat sits behind a button that opens a popup over the video. This plugin sends that button to `/plugins/mobichat/`, where **the stream fills the width on top and chat stays open underneath**.
 
-Desktop layout is unchanged: Owncast's side-by-side chat still appears when Owncast is not in mobile mode.
+Desktop layout is unchanged: Owncast's side-by-side chat still appears when Owncast is not in mobile mode. If a desktop (mouse/trackpad) viewer opens the stacked page anyway, they get a static stream-above-chat layout — the soft-keyboard scroll and pause-while-typing behavior is for touch-primary phones/tablets only.
 
 Requires Owncast 0.3.0 or newer.
 
